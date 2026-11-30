@@ -19,6 +19,7 @@ library(lme4)
 library(car)
 library(performance)
 library(ggeffects)
+library(gt)
 
 dat <- read.csv('Fiddler_cages_marsh_stability_working.csv') 
 summary(dat)
@@ -188,6 +189,7 @@ Conclusions: Based on the two sample t-tests conducted and the Mann Whitney-U te
 1.How does the presence of the fiddler crab, Minuca pugnax, effect salt marsh stability: resistance to erosion (quantified by soil strength as a proxy) and vertical accretion?
 
 I am going to start with a general linear model even though we are dealing with continuous all positive data as a starting point. Because the data is continuous with positive values I will use a gamma distribution with an inverse canonical link or a lognormal to see if that will fit the data better. I will make models with replicate as a random variable to deal with the cages not being truly independent from each other due to proximity of all of the cages being in one site. As well as set elevation as a fixed effect for some of the models. 
+###Sediment deposition
 ```{r model}
 #make new dataset without the reference plots
 dat3 <- new_dat %>%
@@ -211,9 +213,6 @@ dat3 <- new_dat %>%
   )
 
 hist(dat3$sed_av)
-
-#check for multicolinearity
-GGally::ggpairs(dat3[,c(15, 29, 45)]) #not straight lines, so we are looking good here
 
 #potential models
 
@@ -256,7 +255,7 @@ m6 <-glmmTMB(sed_av ~ Treatmentf + Elevation + Live_count2 + (1|Replicatef), dat
 summary(m6)
 
 ```
-###Model Selection
+###Model Selection - sediment deposition
 ```{r AIC}
 
 AIC(m0a, m0b, m0c, m1, m2, m3, m4, m5, m6) %>%
@@ -267,7 +266,7 @@ AIC(m0a, m0b, m0c, m1, m2, m3, m4, m5, m6) %>%
 
 ```
 
-###Diagnostic plots to check model assumptions
+###Diagnostic plots to check model assumptions - sediment deposition
 ```{r, check_model}
 
 performance::check_model(m6)
@@ -275,7 +274,7 @@ check_overdispersion(m6) #no overdispersion detected so that is not why the vari
 #Homogeneity of variance is not the best however, I think because of how variable this data is, that is why we are seeing issues with linearity. 
 ```
 
-###Model Predictions
+###Model Predictions - sediment deposition
 ```{r}
 # use the ggpredict function in the ggeffects package to get estimated adjusted predictions and confidence intervals for each species at different levels of species
 
@@ -284,7 +283,7 @@ m6_ggpredict <-
 
 print(m6_ggpredict, n = Inf)
 
-test_predictions(m6_ggpredict) #none of the treatments were statistically significant from each other
+m6_results <- test_predictions(m6_ggpredict) #none of the treatments were statistically significant from each other
 
 plot(m6_ggpredict) # default interaction plot
 
@@ -295,17 +294,149 @@ m6_fig <- ggplot(m6_ggpredict, aes(x = x, y = predicted))+
   geom_point(data = dat3, aes(x = Treatmentf, y = sed_av, color = Treatment), inherit.aes = FALSE, show.legend = FALSE)+ 
   labs(
     x = "Treatment",
-    y = bquote("Sediment Deposition"~(g~cm^{-2}~yr^{-1}))
+    y = bquote("Sediment Deposition"~(g~cm^{-2}~day^{-1}))
     )+
   theme(legend.position = "none")+
   theme_classic()
 
 print(m6_fig)
+
+ggsave("Sed_dep_pred.png", plot = m6_fig, width = 2500, height = 1600, units = "px")
+
+tbl1 <- m6_results%>%
+  gt()%>%
+    cols_label(
+    Treatmentf = "Treatment",
+    Contrast = "Comparison",
+    conf.low = "95% CI Lower",
+    conf.high = "95% CI Upper",
+    p.value = "P"
+  )
+
+gtsave(tbl1, "Sed_dep_results.png")
+
 ```
 
+###Soil Strength
+```{r new df}
+dat4 <- ss_dat %>%
+  filter(Treatment %in% c("cc", "ncnm", "mc", "mcc"))%>%
+  mutate(
+    Treatment = dplyr::recode(
+      Treatment,
+      "cc" = "Crab Only",
+      "mc" = "Mussel Only",
+      "mcc" = "Mussel & Crab",
+      "ncnm" = "Control"
+    ) )%>%
+      mutate(
+    Treatment = as.factor(Treatment),
+    Vane_depth = as.factor(Vane_depth)
+    )
 
+```
 
+The distribution for the soil strength data is positive and continuous. The data is normal but if a general lm does not look good I am going to move toward generalized lm with a gamma or lognormal distribution. 
+```{r models}
+#potential model distributions
+ssm0a <- lm(Strength ~ Treatment + Vane_depth, data = dat4)
+summary(ssm0a)
 
+check_normality(ssm0a) #saying non-normality of residuals is detected -> moving to glm
+check_heteroscedasticity(ssm0a)
+check_collinearity(ssm0a)
 
+ssm0b <-glmmTMB(Strength ~ Treatment + Vane_depth, data = dat4, family = Gamma(link = "log"))
+summary(ssm0b)
+check_model(ssm0b)
 
+ssm0c <- glmmTMB(Strength ~ Treatment + Vane_depth, data = dat4, family = lognormal())
+summary(ssm0c)
+check_model(ssm0c)
+#gamma distribution looks better in the model checks than lognormal
+
+ssm1 <- glmmTMB(Strength ~ Treatment*Vane_depth, data = dat4, family = Gamma(link = "log"))
+summary(ssm1)
+
+ssm2 <- glmmTMB(Strength ~ Treatment*Vane_depth + (1|Replicate), data = dat4, family = Gamma(link = "log"))
+summary(ssm2)
+
+ssm3 <- glmmTMB(Strength ~ Treatment*Vane_depth, data = dat4, family = lognormal())
+summary(ssm3)
+
+ssm4 <- glmmTMB(Strength ~ Treatment*Vane_depth + (1|Replicate), data = dat4, family = lognormal())
+summary(ssm4)
+
+```
+
+###Model Selection - soil strength
+```{r AIC}
+
+AIC(ssm0b, ssm0c, ssm1, ssm2, ssm3, ssm4) %>%
+  arrange(AIC) %>%
+  print()
+
+#ssm0b has the lowest AIC but I don't think this model answers my question if I don't choose a model with an interaction. 
+```
+
+###Model Predictions - soil strength
+```{r}
+performance::check_model(ssm1) #VIF is at 1000 for the interaction between vane depth and treatment - maybe choose the model with the interaction removed
+check_overdispersion(ssm1) #no overdispersion 
+
+ssm1_ggpredict <- 
+  ggeffects::ggpredict(ssm1, terms = c("Treatment"))
+
+print(ssm1_ggpredict, n = Inf)
+
+ssm1_results <- test_predictions(ssm1_ggpredict) #none of the treatments were statistically significant from each other
+
+#remove the interaction to deal with the high variation and high VIF that the interaction causes -> look at ssm0b
+
+performance::check_model(ssm0b) #VIF is back to being low, need to consider this in the model. The data is normal and homogeneity of variance looks fine here. 
+
+check_overdispersion(ssm0b)#no overdispersion
+
+```
+
+###Model Predictions - soil strength
+```{r}
+ssm0b_ggpredict <- 
+  ggeffects::ggpredict(ssm0b, terms = c("Treatment"))
+
+print(ssm0b_ggpredict, n = Inf)
+
+ssm0b_results <- test_predictions(ssm0b_ggpredict) #none of the treatments were statistically significant from each other
+
+plot(ssm0b_ggpredict) # default interaction plot
+
+#make a better plot - NEED TO FIX THIS PLOT TO INCLUDE DEPTH BETTER
+ssm0b_fig <- ggplot(ssm0b_ggpredict, aes(x = x, y = predicted))+
+  geom_point(size = 3, show.legend = FALSE)+
+  geom_errorbar(aes(ymin = conf.low, ymax = conf.high), width = 0.2)+
+  geom_point(data = dat4, aes(x = Treatment, y = Strength, color = Vane_depth), inherit.aes = FALSE, show.legend = FALSE)+ 
+  labs(
+    x = "Treatment",
+    y = "Soil Strength (kPa)"
+    )+
+  theme(legend.position = "none")+
+  theme_classic()
+
+print(ssm0b_fig)
+
+#ggsave("SS_pred.png", plot = m6_fig, width = 2500, height = 1600, units = "px")
+
+tbl2 <- ssm0b_results%>%
+  gt()%>%
+    cols_label(
+    Treatment = "Treatment",
+    Contrast = "Comparison",
+    conf.low = "95% CI Lower",
+    conf.high = "95% CI Upper",
+    p.value = "P"
+  )
+
+gtsave(tbl1, "SS_results.png")
+
+```
 
