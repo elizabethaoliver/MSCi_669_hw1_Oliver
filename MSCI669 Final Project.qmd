@@ -20,6 +20,7 @@ library(car)
 library(performance)
 library(ggeffects)
 library(gt)
+library(emmeans)
 
 dat <- read.csv('Fiddler_cages_marsh_stability_working.csv') 
 summary(dat)
@@ -185,8 +186,8 @@ t.test(ss5 ~ Treatment, data = dat2) #t = -0.15377, df = 13.295, p-value = 0.880
 Conclusions: Based on the two sample t-tests conducted and the Mann Whitney-U test, the control and references cages are not different in terms of the two response variables: sediment deposition and soil strength. Thus, I can remove reference cages from analysis when considering my models and just have the controls against the other treatments. 
 
 #Models 
-##Q1
 1.How does the presence of the fiddler crab, Minuca pugnax, effect salt marsh stability: resistance to erosion (quantified by soil strength as a proxy) and vertical accretion?
+2. Can the ribbed mussel, Guekensia demissa, offset the predicted negative effects of bioturbation of M.pugnax on marsh stability?
 
 I am going to start with a general linear model even though we are dealing with continuous all positive data as a starting point. Because the data is continuous with positive values I will use a gamma distribution with an inverse canonical link or a lognormal to see if that will fit the data better. I will make models with replicate as a random variable to deal with the cages not being truly independent from each other due to proximity of all of the cages being in one site. As well as set elevation as a fixed effect for some of the models. 
 ###Sediment deposition
@@ -316,6 +317,37 @@ tbl1 <- m6_results%>%
 gtsave(tbl1, "Sed_dep_results.png")
 
 ```
+##Fig for Sed Dep
+```{r fig1}
+#| message: false
+#| error: false
+
+fig1 <- ggplot(dat3, aes(x= Elevation, y = sed_av, color = Treatment))+
+  geom_point(size = 3)+
+  labs(
+    x = "Elevation (m)",
+    y = bquote("Sediment Deposition"~(g~cm^{-2}~day^{-1}))
+  )+
+  geom_smooth(method = "lm", se = TRUE)+
+  facet_wrap(~Treatment)+
+  theme_classic()
+
+print(fig1)
+```
+
+```{r}
+fig2 <- ggplot(dat3, aes(x = Treatment, y = sed_av, fill = Treatment))+
+  geom_boxplot(show.legend = FALSE)+
+  scale_fill_brewer(palette = "BuPu")+
+  labs(
+    x = "Treatment",
+    y = bquote("Sediment Deposition"~(g~cm^{-2}~day^{-1}))
+  )+
+  theme_classic()
+
+print(fig2)
+
+```
 
 ###Soil Strength
 ```{r new df}
@@ -379,36 +411,36 @@ AIC(ssm0b, ssm0c, ssm1, ssm2, ssm3, ssm4) %>%
 #ssm0b has the lowest AIC but I don't think this model answers my question if I don't choose a model with an interaction. 
 ```
 
-###Model Predictions - soil strength
-```{r}
+###Model Performance - soil strength
+```{r, performance}
 performance::check_model(ssm1) #VIF is at 1000 for the interaction between vane depth and treatment - maybe choose the model with the interaction removed
 check_overdispersion(ssm1) #no overdispersion 
-
-ssm1_ggpredict <- 
-  ggeffects::ggpredict(ssm1, terms = c("Treatment"))
-
-print(ssm1_ggpredict, n = Inf)
+summary(ssm1)
+check_collinearity(ssm1)
 
 ssm1_results <- test_predictions(ssm1_ggpredict) #none of the treatments were statistically significant from each other
 
 #remove the interaction to deal with the high variation and high VIF that the interaction causes -> look at ssm0b
 
 performance::check_model(ssm0b) #VIF is back to being low, need to consider this in the model. The data is normal and homogeneity of variance looks fine here. 
-
+check_collinearity(ssm0b)
 check_overdispersion(ssm0b)#no overdispersion
 
 ```
 
 ###Model Predictions - soil strength
-```{r}
-ssm0b_ggpredict <- 
-  ggeffects::ggpredict(ssm0b, terms = c("Treatment"))
+```{r, ggpredict}
+summary(ssm1)
 
-print(ssm0b_ggpredict, n = Inf)
+#for treatment type 
+ssm1_ggpredict1 <- 
+  ggeffects::ggpredict(ssm1, terms = c("Treatment"))
 
-ssm0b_results <- test_predictions(ssm0b_ggpredict) #none of the treatments were statistically significant from each other
+print(ssm1_ggpredict1, n = Inf)
 
-plot(ssm0b_ggpredict) # default interaction plot
+ssm1_results1 <- test_predictions(ssm1_ggpredict1) #none of the treatments were statistically significant from each other
+
+plot(ssm1_ggpredict1) # default interaction plot
 
 #make a better plot - NEED TO FIX THIS PLOT TO INCLUDE DEPTH BETTER
 ssm0b_fig <- ggplot(ssm0b_ggpredict, aes(x = x, y = predicted))+
@@ -426,7 +458,7 @@ print(ssm0b_fig)
 
 #ggsave("SS_pred.png", plot = m6_fig, width = 2500, height = 1600, units = "px")
 
-tbl2 <- ssm0b_results%>%
+tbl2 <- ssm0b_results1%>%
   gt()%>%
     cols_label(
     Treatment = "Treatment",
@@ -436,7 +468,51 @@ tbl2 <- ssm0b_results%>%
     p.value = "P"
   )
 
-gtsave(tbl1, "SS_results.png")
+gtsave(tbl2, "SS_results1.png")
+
+#for treatment type at each depth  
+ssm1_ggpredict2 <- 
+  emmeans(ssm1, ~ Treatment | Vane_depth)
+
+ssm1_results2 <- pairs(ssm1_ggpredict2)
+
+print(ssm1_results2)#None were statistically significant from each other. For control vs. crab only treatments the p value was 1 for every depth interval -> the same as the null hypotheses
+
+ssm0b_results2 <- as.data.frame(ssm0b_results2)
+
+
+print(ssm0b_results2_sig)
+
+plot(ssm0b_ggpredict1) # default interaction plot
+
+#make a better plot - NEED TO FIX THIS PLOT TO INCLUDE DEPTH BETTER
+ssm0b_fig <- ggplot(ssm0b_ggpredict, aes(x = x, y = predicted))+
+  geom_point(size = 3, show.legend = FALSE)+
+  geom_errorbar(aes(ymin = conf.low, ymax = conf.high), width = 0.2)+
+  geom_point(data = dat4, aes(x = Treatment, y = Strength, color = Vane_depth), inherit.aes = FALSE, show.legend = FALSE)+ 
+  labs(
+    x = "Treatment",
+    y = "Soil Strength (kPa)"
+    )+
+  theme(legend.position = "none")+
+  theme_classic()
+
+print(ssm0b_fig)
+
+#ggsave("SS_pred.png", plot = m6_fig, width = 2500, height = 1600, units = "px")
+
+tbl2 <- ssm0b_results1%>%
+  gt()%>%
+    cols_label(
+    Treatment = "Treatment",
+    Contrast = "Comparison",
+    conf.low = "95% CI Lower",
+    conf.high = "95% CI Upper",
+    p.value = "P"
+  )
+
+gtsave(tbl2, "SS_results1.png")
+
 
 ```
 
