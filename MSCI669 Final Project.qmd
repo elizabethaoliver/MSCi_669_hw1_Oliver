@@ -94,10 +94,12 @@ summary_ss <- ss_dat %>% #get means for simplicity of the plot
   mutate(Treatment = dplyr::recode(Treatment,
     "cc" = "Crab Only",
     "mc" = "Mussel Only",
-    "mcc" = "Crab & Mussel",
+    "mcc" = "Mussel & Crab",
     "ncnc" = "Reference",
     "ncnm" = "Control"
   ))
+
+summary_ss$Vane_depth <- as.factor(summary_ss$Vane_depth)
 
 print(summary_ss)
 ```
@@ -304,6 +306,10 @@ performance::check_model(m6b) #removing this observation helped linearity and ho
 m6_emmeans <- 
   emmeans(m6b, ~ Treatmentf)
 
+m6_df <- as.data.frame(m6_emmeans, type = "response")
+
+m6_df <- m6_df[, -c(4)]
+
 m6_results <- pairs(m6_emmeans)
 print(m6_results) #crab only and control plots are significantly different p = 0.0291
 
@@ -312,32 +318,40 @@ m6_ggpredict <- ggeffects::ggpredict(m6b, terms = c("Treatmentf"))
 plot(m6_predict) # default interaction plot
 
 #make a better plot 
+dat3_removed$Treatment <- factor(dat3_removed$Treatment, levels = c("Control", "Crab Only", "Mussel Only", "Mussel & Crab"))
+m6_df$Treatmentf <- factor(m6_df$Treatmentf, levels = c("Control", "Crab Only", "Mussel Only", "Mussel & Crab"))
+
 m6_fig <- ggplot()+
   geom_boxplot(data = dat3_removed, aes(x = Treatment, y = sed_av, fill = Treatment), show.legend = FALSE)+
   geom_point(
-    data = m6_ggpredict,
-    aes(x = x, y = predicted),
+    data = m6_df,
+    aes(x = Treatmentf, y = response),
     size = 4, shape = 17, show.legend = FALSE)+
   labs(
     x = "Treatment",
     y = bquote("Sediment Deposition"~(g~cm^{-2}~day^{-1}))
     )+
   theme(legend.position = "none")+
+  scale_fill_brewer(palette = "BuPu")+
   theme_classic()
 
 print(m6_fig)
 
 ggsave("Sed_dep_pred.png", plot = m6_fig, width = 2500, height = 1600, units = "px")
 
+m6_df <- m6_df%>%
+  mutate(across(where(is.numeric), ~ round(., digits = 4)))
+
 tbl1 <- m6_df%>%
   gt()%>%
     cols_label(
-    contrast = "Treatment",
-    estimate = "Comparison",
-    conf.low = "95% CI Lower",
-    conf.high = "95% CI Upper",
-    p.value = "P"
-  )
+    Treatmentf = "Treatment",
+    response = md("Estimated Marginal Means (g cm^-2 day^-1)"),
+    SE = "SE",
+    asymp.LCL = "95% CI Lower",
+    asymp.UCL = "95% CI Upper"
+  )%>%
+  cols_align(align = "center", columns = everything())
 
 gtsave(tbl1, "Sed_dep_results.png")
 
@@ -365,7 +379,7 @@ print(fig1)
 
 library(ggpubr)
 
-m6_df <- as.data.frame(m6_results)%>% #make emmeans a datafram
+m6_df_signif <- as.data.frame(m6_results)%>% #make emmeans a datafram
   separate(
     contrast, 
     into = c("group1", "group2"),
@@ -388,7 +402,7 @@ fig2 <- ggplot(dat3_removed, aes(x = Treatment, y = sed_av, fill = Treatment))+
     y = bquote("Sediment Deposition"~(g~cm^{-2}~day^{-1}))
   )+
   stat_pvalue_manual(
-    m6_df,
+    m6_df_signif,
   label = "label",
     xmin = "group1",
     xmax = "group2",
@@ -401,7 +415,6 @@ print(fig2)
 ggsave("Sed_dep_signif.png", plot = fig2, width = 2500, height = 1600, units = "px")#this figure is my favorite out of the ones made, will put in paper
 
 ```
-
 
 ###Soil Strength
 ```{r new df}
@@ -465,7 +478,7 @@ AIC(ssm0b, ssm0c, ssm1, ssm2, ssm3, ssm4) %>%
 #ssm0b has the lowest AIC but I don't think this model answers my question if I don't choose a model with an interaction. 
 ```
 
-###Model Predictions - soil strength
+###Model Performance - soil strength
 ```{r}
 performance::check_model(ssm1) #VIF is at 1000 for the interaction between vane depth and treatment - maybe choose the model with the interaction removed
 check_overdispersion(ssm1) #no overdispersion 
@@ -487,42 +500,75 @@ check_overdispersion(ssm0b)#no overdispersion
 
 ###Model Predictions - soil strength
 ```{r}
-ssm0b_ggpredict <- 
-  ggeffects::ggpredict(ssm0b, terms = c("Treatment"))
+#for treatment type 
+ssm1_predict1 <- emmeans(ssm1, ~ Treatment)
 
-print(ssm0b_ggpredict, n = Inf)
+ssm1_results1 <- pairs(ssm1_predict1)
 
-ssm0b_results <- test_predictions(ssm0b_ggpredict) #none of the treatments were statistically significant from each other
+print(ssm1_results1)#none of the treatments were statistically significant from each other, this does not explain much as all results are averaged over depth
 
-plot(ssm0b_ggpredict) # default interaction plot
+#for treatment type at each depth  
+ssm1_predict2 <- 
+  emmeans(ssm1, ~ Treatment | Vane_depth)
 
-#make a better plot - NEED TO FIX THIS PLOT TO INCLUDE DEPTH BETTER
-ssm0b_fig <- ggplot(ssm0b_ggpredict, aes(x = x, y = predicted))+
-  geom_point(size = 3, show.legend = FALSE)+
-  geom_errorbar(aes(ymin = conf.low, ymax = conf.high), width = 0.2)+
-  geom_point(data = dat4, aes(x = Treatment, y = Strength, color = Vane_depth), inherit.aes = FALSE, show.legend = FALSE)+ 
-  labs(
-    x = "Treatment",
-    y = "Soil Strength (kPa)"
-    )+
-  theme(legend.position = "none")+
-  theme_classic()
+ssm1_results2 <- pairs(ssm1_predict2)
 
-print(ssm0b_fig)
+print(ssm1_results2)#None were statistically significant from each other at any depth interval. 
 
-#ggsave("SS_pred.png", plot = m6_fig, width = 2500, height = 1600, units = "px")
+ssm1_df <- as.data.frame(summary(ssm1_predict2, type = "response"))
 
-tbl2 <- ssm0b_results%>%
-  gt()%>%
-    cols_label(
-    Treatment = "Treatment",
-    Contrast = "Comparison",
-    conf.low = "95% CI Lower",
-    conf.high = "95% CI Upper",
-    p.value = "P"
+#make a plot 
+summary_ss_new <- summary_ss%>%
+  filter(
+    Treatment %in% c("Control", "Crab Only", "Mussel Only", "Mussel & Crab")
   )
 
-gtsave(tbl1, "SS_results.png")
+ssm1_fig <- ggplot(summary_ss_new, aes(x = mean, y = Vane_depth, color = Treatment))+
+  geom_point(show.legend = FALSE)+
+  geom_line(aes(group = Treatment), orientation = "y", linewidth = 0.8, show.legend = FALSE)+
+  geom_errorbar(aes(xmin = xmin, xmax = xmax), width = 0.2, show.legend = FALSE) + 
+  scale_color_brewer(palette = "BuPu") +
+  geom_point(data = ssm1_df, aes(x = response, y = Vane_depth), shape = 17, size = 3, color = "black", inherit.aes = FALSE)+
+  geom_errorbar(data = ssm1_df, aes(x = response, y = Vane_depth, xmin = asymp.LCL, xmax = asymp.UCL), inherit.aes = FALSE, width = 0.5, linewidth = 0.7, color = "black", alpha = 0.5)+
+  labs(
+    x = "Soil Strength (kPa)",
+    y = "Depth (cm)"
+  )+
+  scale_y_discrete(labels = c("40-50", "30-40", "20-30", "10-20", "0-10"))+
+  facet_wrap(~ Treatment)+
+  theme_classic()
+
+print(ssm1_fig)
+
+#ggsave("SS_pred.png", plot = ssm1_fig, width = 2500, height = 1600, units = "px")
+
+ssm1_df <- ssm1_df[,-c(5)]
+
+ssm1_df <- ssm1_df%>%
+  mutate(
+    Vane_depth = dplyr::recode(
+    Vane_depth,
+    "0" = "0-10",
+    "10" = "10-20",
+    "20" = "20-30",
+    "30" = "30-40",
+    "40" = "40-50"
+  ))%>%
+  mutate(across(where(is.numeric), ~ round(., digits = 2)))
+
+tbl2 <- ssm1_df%>%
+  gt()%>%
+    cols_label(
+    Vane_depth = "Depth (cm)",
+    Treatment = "Treatment",
+    response = "Estimate Marginal Mean (kPa)",
+    SE = "SE",
+    asymp.LCL = "95% CI Lower",
+    asymp.UCL = "95% CI Upper"
+  )%>%
+  cols_align(align = "center", columns = everything())
+
+gtsave(tbl2, "SS_results1.png")
 
 ```
 
